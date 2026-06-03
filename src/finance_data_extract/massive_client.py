@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 import time
 from typing import Any, Optional
-from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+from urllib.parse import urlencode
 
 import requests
 
 from .api_queue import ApiQueueManager, ApiTask
-from .cache.raw_api_cache import RawApiCache
+from finance_data_extract.raw_api_cache import RawApiCache
 
 
 class MassiveClient:

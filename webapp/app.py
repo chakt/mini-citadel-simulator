@@ -3,7 +3,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import re
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -24,7 +23,7 @@ import sys
 sys.path.insert(0, str(SRC_ROOT))
 
 from finance_data_extract.api_queue import ApiQueueManager, RateLimiter
-from finance_data_extract.cache.raw_api_cache import RawApiCache
+from finance_data_extract.raw_api_cache import RawApiCache
 from finance_data_extract.massive_client import MassiveClient
 from finance_data_extract.option_chain_extractor import (
     FlexibleOptionChainExtractor,
@@ -41,7 +40,7 @@ from finance_data_extract.stock_price import (
     stock_price_output_columns,
     stock_price_spec_json,
 )
-from finance_data_extract.charting.catalog import catalog_records, build_catalog, summarize_catalog
+from finance_data_extract.charting.catalog import catalog_records, summarize_catalog
 from finance_data_extract.charting.store import load_selected_records, loaded_summary
 from finance_data_extract.charting.plotly_charts import build_grapher_html
 
