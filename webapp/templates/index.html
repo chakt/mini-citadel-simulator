@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mini Citadel Simulator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand-block">
+      <h1 id="appTitle" data-i18n-stock-en="Stock Screener" data-i18n-stock-hk="正股驚篩" data-i18n-option-en="Option Chain Data" data-i18n-option-hk="期權鏈數據">Stock Screener</h1>
+      <p id="appSubtitle" data-i18n-stock-en="Screen US stocks by price movement, volatility range, intraday action, and volume conditions." data-i18n-stock-hk="用 price action、range、intraday move 同 volume 條件篩選美股。" data-i18n-option-en="Find option contracts for one underlying ticker, preview a flat contract list, and export contract metadata." data-i18n-option-hk="按 underlying ticker 搜尋 option contracts，預覽 flat contract list，並匯出 metadata。">Screen US stocks by price movement, volatility range, intraday action, and volume conditions.</p>
+    </div>
+    <div class="top-actions">
+      <div class="top-control">
+        <label data-i18n-en="Tool" data-i18n-hk="架撐">Tool</label>
+        <select id="toolSelect" class="small-select topbar-input">
+          <option value="stock" data-i18n-en="Stock Screener" data-i18n-hk="正股驚篩">Stock Screener</option>
+          <option value="option" data-i18n-en="Option Chain Data" data-i18n-hk="期權鏈數據">Option Chain Data</option>
+          <option value="__open_grapher__" data-i18n-en="Data Visualization ↗" data-i18n-hk="睇圖 ↗">Data Visualization ↗</option>
+          <option value="__portfolio__" data-i18n-en="Trading Plan ↗" data-i18n-hk="交易策略 ↗">Trading Plan ↗</option>
+          <option value="__solver__" data-i18n-en="LLM Solver ↗" data-i18n-hk="LLM同我計掂條數佢 ↗">LLM Solver ↗</option>
+        </select>
+      </div>
+      <div class="top-control">
+        <label data-i18n-en="Language" data-i18n-hk="語言">Language</label>
+        <select id="languageSelect" class="small-select topbar-input" title="Language" data-i18n-title-en="Language" data-i18n-title-hk="語言">
+          <option value="en" data-i18n-en="English" data-i18n-hk="English">English</option>
+          <option value="hk" data-i18n-en="中文" data-i18n-hk="中文">中文</option>
+        </select>
+      </div>
+      <div class="top-control button-control">
+        <label data-i18n-en="Theme" data-i18n-hk="主題">Theme</label>
+        <button id="themeToggleBtn" type="button" class="secondary topbar-button" data-i18n-en="Night Mode" data-i18n-hk="夜晚Mode">Night Mode</button>
+      </div>
+      <div class="top-control">
+        <label data-i18n-en="Auto Refresh" data-i18n-hk="自動F5">Auto Refresh</label>
+        <select id="autoRefreshSelect" class="small-select topbar-input">
+          <option value="1000" data-i18n-en="Every 1 sec" data-i18n-hk="每 1 秒">Every 1 sec</option>
+          <option value="3000" data-i18n-en="Every 3 sec" data-i18n-hk="每 3 秒" selected>Every 3 sec</option>
+          <option value="10000" data-i18n-en="Every 10 sec" data-i18n-hk="每 10 秒">Every 10 sec</option>
+          <option value="60000" data-i18n-en="Every 1 min" data-i18n-hk="每 1 分鐘">Every 1 min</option>
+          <option value="600000" data-i18n-en="Every 10 min" data-i18n-hk="每 10 分鐘">Every 10 min</option>
+          <option value="0" data-i18n-en="Never" data-i18n-hk="永不">Never</option>
+        </select>
+      </div>
+      <div class="top-control button-control">
+        <label data-i18n-en="Status" data-i18n-hk="狀態">Status</label>
+        <button id="refreshStatusBtn" type="button" class="secondary" data-i18n-en="Refresh Now" data-i18n-hk="立即F5">Refresh Now</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workbench">
+    <main class="main-pane">
+      <section id="stockTool" class="tool-panel">
+        <form id="stockForm" method="post" action="{{ url_for('stock_run') }}">
+          <input type="hidden" name="conditions_json" id="conditionsJson">
+          <details class="panel" open>
+            <summary>
+              <span class="chevron"></span>
+              <span class="summary-text">
+                <strong data-i18n-en="1. Stock Screening Setup" data-i18n-hk="1. 正股篩選設定">1. Stock Screening Setup</strong>
+                <small data-i18n-en="Choose market universe, date range, or selected tickers." data-i18n-hk="選擇全市場、date range 或指定 tickers。">Choose market universe, date range, or selected tickers.</small>
+              </span>
+            </summary>
+            <div class="panel-body">
+              <div class="form-row">
+                <label data-i18n-en="Data Mode" data-i18n-hk="抽取Data方式">Data Mode</label>
+                <select name="data_mode" id="stockDataMode">
+                  <option value="daily-universe" data-i18n-en="Daily universe — all stocks" data-i18n-hk="Daily 全市場 — 所有正股">Daily universe — all stocks</option>
+                  <option value="ticker-range" data-i18n-en="Ticker range — selected tickers" data-i18n-hk="Ticker range — 指定正股">Ticker range — selected tickers</option>
+                </select>
+              </div>
+
+              <div id="stockDailyFields" class="mode-card">
+                <div class="form-row"><label data-i18n-en="Market Date" data-i18n-hk="Market Date">Market Date</label><input type="date" name="daily_date" value="{{ today }}"></div>
+                <label class="checkbox"><input type="checkbox" id="dailyRangeToggle" name="daily_range_mode"> <span data-i18n-en="Use daily date range instead (overwrite market date)" data-i18n-hk="改用 daily date range (無視market date)">Use daily date range instead</span></label>
+                <div id="dailyRangeFields" class="hidden">
+                  <div class="two-col">
+                    <div class="form-row"><label data-i18n-en="Start Date" data-i18n-hk="Start Date">Start Date</label><input type="date" name="daily_start_date" value="{{ today }}"></div>
+                    <div class="form-row"><label data-i18n-en="End Date" data-i18n-hk="End Date">End Date</label><input type="date" name="daily_end_date" value="{{ today }}"></div>
+                  </div>
+                  <div class="form-row">
+                    <label data-i18n-en="Daily Range Method" data-i18n-hk="Daily Range Method">Daily Range Method</label>
+                    <select name="daily_range_method">
+                      <option value="endpoint" data-i18n-en="Start/End only" data-i18n-hk="頭尾兩日only">Start/End only</option>
+                      <option value="window_ohlc" data-i18n-en="Date Range OHLC" data-i18n-hk="Date Range之內">Date Range OHLC</option>
+                      <option value="any_bar" data-i18n-en="Any day in range" data-i18n-hk="Date Range內某一日">Any day in range</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div id="stockTickerFields" class="mode-card hidden">
+                <div class="form-row"><label data-i18n-en="Tickers" data-i18n-hk="Ticker">Tickers</label><textarea name="tickers" rows="2" placeholder="E.g. NVDA,MSFT,AAPL" data-i18n-placeholder-en="E.g. NVDA,MSFT,AAPL" data-i18n-placeholder-hk="例如：NVDA,MSFT,AAPL"></textarea></div>
+                <div class="four-col">
+                  <div class="form-row"><label data-i18n-en="Start Date" data-i18n-hk="Start Date">Start Date</label><input type="date" name="range_start_date" value="{{ today }}"></div>
+                  <div class="form-row"><label data-i18n-en="Start Time ET" data-i18n-hk="Start Time ET">Start Time ET</label><input type="time" name="range_start_time" value="09:30"></div>
+                  <div class="form-row"><label data-i18n-en="End Date" data-i18n-hk="End Date">End Date</label><input type="date" name="range_end_date" value="{{ today }}"></div>
+                  <div class="form-row"><label data-i18n-en="End Time ET" data-i18n-hk="End Time ET">End Time ET</label><input type="time" name="range_end_time" value="16:00"></div>
+                </div>
+                <div class="four-col">
+                  <div class="form-row"><label data-i18n-en="Timespan" data-i18n-hk="Timespan">Timespan</label><select name="timespan"><option value="minute">minute</option><option value="hour">hour</option><option value="day">day</option></select></div>
+                  <div class="form-row"><label data-i18n-en="Multiplier" data-i18n-hk="Multiplier">Multiplier</label><input type="number" name="multiplier" value="5" min="1"></div>
+                  <div class="form-row"><label data-i18n-en="Range Method" data-i18n-hk="Range Method">Range Method</label><select name="range_method" id="rangeMethod"><option value="window_ohlc" data-i18n-en="Date Range OHLC" data-i18n-hk="Window OHLC">Window OHLC</option><option value="endpoint" data-i18n-en="Endpoint" data-i18n-hk="頭尾點">Endpoint</option></select></div>
+                  <div class="form-row"><label data-i18n-en="Limit" data-i18n-hk="數據上限">Limit</label><input type="number" name="stock_price_limit" value="50000" min="1"></div>
+                </div>
+                <label class="checkbox stock-price-only-row">
+                  <input type="checkbox" id="downloadPriceOnly" name="download_price_only">
+                  <span data-i18n-en="Download price only — ignore Stock Condition Manager" data-i18n-hk="只下載價格 — 忽略正股條件管理">Download price only — ignore Stock Condition Manager</span>
+                </label>
+                <input type="hidden" name="stock_price_adjusted" value="true">
+              </div>
+            </div>
+          </details>
+
+          <details class="panel" open>
+            <summary>
+              <span class="chevron"></span>
+              <span class="summary-text">
+                <strong data-i18n-en="2. Stock Screening Condition Manager" data-i18n-hk="2. 正股Screening管理">2. Stock Screening Condition Manager</strong>
+                <small data-i18n-en="Add price-action screening conditions." data-i18n-hk="加入 price action / volume screening conditions。">Add price-action screening conditions.</small>
+              </span>
+            </summary>
+            <div class="panel-body">
+              <div class="condition-builder">
+                <div class="condition-grid stock-condition-grid-v1868">
+                  <div class="form-row preset-field">
+                    <label data-i18n-en="Preset" data-i18n-hk="Preset">Preset</label>
+                    <select id="conditionPreset">
+                      <option value="either-over" data-i18n-en="Move either direction ≥ X%" data-i18n-hk="升跌任何方向 ≥ X%">Move either direction ≥ X%</option>
+                      <option value="within-abs" data-i18n-en="Move within ±X%" data-i18n-hk="升跌幅在 ±X% 內" selected>Move within ±X%</option>
+                      <option value="up-over" data-i18n-en="Move up ≥ X%" data-i18n-hk="升幅 ≥ X%">Move up ≥ X%</option>
+                      <option value="down-over" data-i18n-en="Move down ≤ -X%" data-i18n-hk="跌幅 ≤ -X%">Move down ≤ -X%</option>
+                      <option value="up-between" data-i18n-en="Move up between X% and Y%" data-i18n-hk="升幅介乎 X% 至 Y%">Move up between X% and Y%</option>
+                      <option value="down-between" data-i18n-en="Move down between X% and Y%" data-i18n-hk="跌幅介乎 X% 至 Y%">Move down between X% and Y%</option>
+                      <option value="volume-over" data-i18n-en="Window volume ≥ X" data-i18n-hk="期間成交量 ≥ X">Window volume ≥ X</option>
+                      <option value="custom" data-i18n-en="Custom metric/operator/threshold" data-i18n-hk="自由set metric/operator/threshold">Custom metric/operator/threshold</option>
+                    </select>
+                  </div>
+
+                  <div class="form-row condition-logic-row">
+                    <label data-i18n-en="Condition Logic" data-i18n-hk="Condition Logic">Condition Logic</label>
+                    <select id="conditionLogic">
+                      <option value="AND" data-i18n-en="AND — all conditions must pass" data-i18n-hk="所有條件都要符合">AND — all conditions must pass</option>
+                      <option value="OR" data-i18n-en="OR — any condition can pass" data-i18n-hk="任何一個條件符合即可">OR — any condition can pass</option>
+                    </select>
+                  </div>
+
+                  <div class="form-row field-pair-input">
+                    <label data-i18n-en="Start Field" data-i18n-hk="Start Field">Start Field</label>
+                    <select id="conditionStartField">
+                      <option value="open" selected>open</option>
+                      <option value="high">high</option>
+                      <option value="low">low</option>
+                      <option value="close">close</option>
+                      <option value="volume">volume</option>
+                      <option value="vwap">vwap</option>
+                    </select>
+                  </div>
+
+                  <div class="form-row field-pair-input">
+                    <label data-i18n-en="End Field" data-i18n-hk="End Field">End Field</label>
+                    <select id="conditionEndField">
+                      <option value="close" selected>close</option>
+                      <option value="open">open</option>
+                      <option value="high">high</option>
+                      <option value="low">low</option>
+                      <option value="volume">volume</option>
+                      <option value="vwap">vwap</option>
+                    </select>
+                  </div>
+
+                  <div class="form-row xy-field"><label>X (Variable)</label><input id="presetX" type="number" step="0.01" value="" placeholder="e.g. 1"></div>
+                  <div class="form-row xy-field inactive-field" id="presetYBox"><label>Y (Variable)</label><input id="presetY" type="number" step="0.01" value="" placeholder="e.g. 3"></div>
+                </div>
+
+                <div id="customInputs" class="three-col hidden">
+                  <div class="form-row"><label data-i18n-en="Metric" data-i18n-hk="Metric">Metric</label><select id="customMetric"><option value="pct_change">pct_change</option><option value="abs_pct_change">abs_pct_change</option><option value="value_change">value_change</option><option value="end_volume">end_volume</option><option value="volume">volume</option><option value="volume_change">volume_change</option><option value="volume_pct_change">volume_pct_change</option><option value="bar_count">bar_count</option></select></div>
+                  <div class="form-row"><label data-i18n-en="Operator" data-i18n-hk="Operator">Operator</label><select id="customOperator"><option value="ge">&gt;=</option><option value="gt">&gt;</option><option value="le">&lt;=</option><option value="lt">&lt;</option><option value="eq">=</option><option value="ne">!=</option></select></div>
+                  <div class="form-row"><label data-i18n-en="Threshold" data-i18n-hk="Threshold">Threshold</label><input id="customThreshold" type="number" step="0.01" placeholder="e.g. 2"></div>
+                </div>
+
+                <div class="condition-actions">
+                  <button type="button" id="addConditionBtn" class="primary" data-i18n-en="Add Condition" data-i18n-hk="加入條件">Add Condition</button>
+                </div>
+              </div>
+              <h3 data-i18n-en="Current Screening Conditions" data-i18n-hk="已加入Screening條件">Current Screening Conditions</h3>
+              <div id="conditionList" class="condition-list"></div>
+            </div>
+          </details>
+        </form>
+      </section>
+
+      <section id="optionTool" class="tool-panel hidden">
+        <form id="optionForm" method="post" action="{{ url_for('option_discover') }}">
+          <input type="hidden" name="limit" value="1000">
+          <input type="hidden" name="max_pages" value="25">
+          <details class="panel" open>
+            <summary>
+              <span class="chevron"></span>
+              <span class="summary-text">
+                <strong data-i18n-en="1. Option Contract & Price Setup" data-i18n-hk="1. 期權合約及價格設定">1. Option Contract & Price Setup</strong>
+                <small data-i18n-en="Load contracts first, then add them as download conditions." data-i18n-hk="先載入合約，再加入成為下載條件。">Load contracts first, then add them as download conditions.</small>
+              </span>
+            </summary>
+            <div class="panel-body">
+              <div class="subsection-title" data-i18n-en="A. Contract Discovery Criteria" data-i18n-hk="A. 合約搜尋條件">A. Contract Discovery Criteria</div>
+              <div class="two-col">
+                <div class="form-row"><label data-i18n-en="Underlying ticker *" data-i18n-hk="Underlying ticker *">Underlying ticker *</label><input name="underlying_ticker" value="" placeholder="E.g. NVDA" data-i18n-placeholder-en="E.g. NVDA" data-i18n-placeholder-hk="例如：NVDA" required></div>
+                <div class="form-row"><label data-i18n-en="Contract Type" data-i18n-hk="Contract type">Contract Type</label><select name="contract_type"><option value="both" data-i18n-en="both" data-i18n-hk="call + put">both</option><option value="call">call</option><option value="put">put</option></select></div>
+              </div>
+              <div class="option-compact-row">
+                <div class="form-row"><label data-i18n-en="As-of date" data-i18n-hk="As-of date">As-of date</label><input type="date" name="as_of" value="{{ today }}"><small data-i18n-en="Contracts as of this date. Expiration filter is usually more important for expired contracts." data-i18n-hk="Contracts as of this date。搜尋 expired contracts 時，expiration filter 通常更重要。">Contracts as of this date. Expiration filter is usually more important for expired contracts.</small></div>
+                <div class="form-row"><label data-i18n-en="Expired" data-i18n-hk="Expired">Expired</label><select name="expired"><option value="false" data-i18n-en="No — active" data-i18n-hk="No — active">No — active</option><option value="true" data-i18n-en="Yes — expired" data-i18n-hk="Yes — expired">Yes — expired</option></select></div>
+                <div class="form-row"><label data-i18n-en="Max contracts" data-i18n-hk="Max contracts">Max contracts</label><input type="number" name="max_contracts" value="200" min="1" max="25000"></div>
+              </div>
+              <div class="two-col">
+                <div class="mode-card">
+                  <h3 data-i18n-en="Expiration Filter" data-i18n-hk="Expiration filter">Expiration Filter</h3>
+                  <div class="form-row"><label data-i18n-en="Mode" data-i18n-hk="模式">Mode</label><select name="expiration_mode" id="expirationMode"><option value="any" data-i18n-en="Any" data-i18n-hk="任何日期">Any</option><option value="exact" data-i18n-en="Exact Date" data-i18n-hk="指定日期">Exact Date</option><option value="range" data-i18n-en="Date Range" data-i18n-hk="日期範圍">Date Range</option></select></div>
+                  <div id="expirationExactBox" class="form-row hidden"><label data-i18n-en="Exact Date" data-i18n-hk="指定日期">Exact Date</label><input type="date" name="expiration_date"></div>
+                  <div id="expirationRangeBox" class="form-row hidden"><label data-i18n-en="From / To" data-i18n-hk="由 / 至">From / To</label><div class="two-col compact"><input type="date" name="expiration_from"><input type="date" name="expiration_to"></div></div>
+                </div>
+                <div class="mode-card">
+                  <h3 data-i18n-en="Strike Filter" data-i18n-hk="Strike filter">Strike Filter</h3>
+                  <div class="form-row"><label data-i18n-en="Mode" data-i18n-hk="模式">Mode</label><select name="strike_mode" id="strikeMode"><option value="any" data-i18n-en="Any" data-i18n-hk="任何 strike">Any</option><option value="exact" data-i18n-en="Exact Strike" data-i18n-hk="指定 strike">Exact Strike</option><option value="range" data-i18n-en="Strike Range" data-i18n-hk="Strike 範圍">Strike Range</option></select></div>
+                  <div id="strikeExactBox" class="form-row hidden"><label data-i18n-en="Exact Strike" data-i18n-hk="指定 strike">Exact Strike</label><input type="number" step="0.01" name="strike_price" placeholder="E.g. 100"></div>
+                  <div id="strikeRangeBox" class="form-row hidden"><label data-i18n-en="From / To" data-i18n-hk="由 / 至">From / To</label><div class="two-col compact"><input type="number" step="0.01" name="strike_from" placeholder="E.g. 100"><input type="number" step="0.01" name="strike_to" placeholder="E.g. 180"></div></div>
+                </div>
+              </div>
+              <div class="inline-action-row">
+                <button type="button" id="loadContractsBtn" class="primary" data-i18n-en="Load Contracts" data-i18n-hk="載入合約">Load Contracts</button>
+                <span class="muted" data-i18n-en="Loads contract preview only; it does not download prices yet. (Will cost 1 API call)" data-i18n-hk="只載入合約預覽，暫時不下載價格。(會使用1個API call)">Loads contract preview only; it does not download prices yet. (Will cost 1 API call)</span>
+              </div>
+              <div id="loadedContractsBox" class="loaded-contracts-box">
+                <p class="muted" data-i18n-en="No contracts loaded yet." data-i18n-hk="暫時未載入合約。">No contracts loaded yet.</p>
+              </div>
+
+              <div class="subsection-title" data-i18n-en="B. Price Download Settings" data-i18n-hk="B. 價格下載設定">B. Price Download Settings</div>
+              <div class="option-price-settings-grid">
+                <div class="form-row"><label data-i18n-en="Price From Date" data-i18n-hk="Price From Date">Price From Date</label><input type="date" id="priceFromDate" value="{{ today }}"></div>
+                <div class="form-row"><label data-i18n-en="From Time ET" data-i18n-hk="From Time ET">From Time ET</label><input type="time" id="priceFromTime" value="09:30"></div>
+                <div class="form-row"><label data-i18n-en="Price To Date" data-i18n-hk="Price To Date">Price To Date</label><input type="date" id="priceToDate" value="{{ today }}"></div>
+                <div class="form-row"><label data-i18n-en="To Time ET" data-i18n-hk="To Time ET">To Time ET</label><input type="time" id="priceToTime" value="16:00"></div>
+
+                <div class="form-row"><label data-i18n-en="Timespan" data-i18n-hk="Timespan">Timespan</label><select id="priceTimespan"><option value="day">day</option><option value="hour">hour</option><option value="minute">minute</option><option value="week">week</option><option value="month">month</option></select></div>
+                <div class="form-row"><label data-i18n-en="Multiplier" data-i18n-hk="Multiplier">Multiplier</label><input type="number" id="priceMultiplier" value="1" min="1"></div>
+                <div class="form-row"><label data-i18n-en="Adjusted" data-i18n-hk="Adjusted">Adjusted</label><select id="priceAdjusted"><option value="true">true</option><option value="false">false</option></select></div>
+                <div class="form-row"><label data-i18n-en="Limit" data-i18n-hk="Limit">Limit</label><input type="number" id="priceLimit" value="50000" min="1"><small data-i18n-en="Maximum bars per contract API call." data-i18n-hk="每個 contract API call 最多回傳幾多條 bar。">Maximum bars per contract API call.</small></div>
+              </div>
+              <div class="inline-action-row">
+                <button type="button" id="addOptionConditionBtn" class="primary" data-i18n-en="Add to Download Conditions" data-i18n-hk="加入下載條件">Add to Download Conditions</button>
+                <span class="muted" data-i18n-en="Adds selected loaded contracts plus price settings into the condition manager." data-i18n-hk="將已選合約及價格設定加入條件管理。">Adds selected loaded contracts plus price settings into the condition manager.</span>
+              </div>
+            </div>
+          </details>
+
+          <details class="panel" open>
+            <summary>
+              <span class="chevron"></span>
+              <span class="summary-text">
+                <strong data-i18n-en="2. Option Download Condition Manager" data-i18n-hk="2. 期權下載條件管理">2. Option Download Condition Manager</strong>
+                <small data-i18n-en="Build baskets of contracts to download." data-i18n-hk="建立要下載的期權合約 basket。">Build baskets of contracts to download.</small>
+              </span>
+            </summary>
+            <div class="panel-body">
+              <div id="optionConditionList" class="condition-list"></div>
+            </div>
+          </details>
+        </form>
+      </section>
+
+      <details class="panel results-panel" open>
+        <summary class="summary-with-action">
+          <span class="summary-left">
+            <span class="chevron"></span>
+            <span class="summary-text">
+              <strong data-i18n-en="3. Results / Contract List Preview" data-i18n-hk="3. 結果 / 合約清單預覽">3. Results / Contract List Preview</strong>
+              <small data-i18n-en="Stock results or option contract flat list." data-i18n-hk="顯示正股篩選結果或期權合約清單。">Stock results or option contract flat list.</small>
+            </span>
+          </span>
+          <button type="button" class="help-button" id="calculationHelpBtn" class="secondary" data-i18n-en="FYI" data-i18n-hk="說明">FYI</button>
+        </summary>
+        <div class="panel-body">
+          <div id="calculationHelpPanel" class="help-panel hidden"></div>
+          <div id="resultsPanel"><p class="muted" data-i18n-en="Run a job to see results." data-i18n-hk="執行工作後會顯示結果。">Run a job to see results.</p></div>
+        </div>
+      </details>
+    </main>
+
+    <aside class="side-pane">
+      <details class="panel" open>
+        <summary><span class="chevron"></span><span class="summary-text"><strong data-i18n-en="Jobs" data-i18n-hk="工作列表">Jobs</strong><small data-i18n-en="Shared stock and option jobs" data-i18n-hk="正股同期權共用工作列表">Shared stock and option jobs</small></span></summary>
+        <div class="panel-body"><div id="jobsBox" class="jobs-list">{% for job in jobs %}<button class="job-item {{ job.status }}" type="button" data-job-id="{{ job.job_id }}"><span>#{{ job.job_id }}</span><strong>{{ job.status }}</strong><small>{{ job.row_count }} rows</small><em>[{{ job.job_type }}] {{ job.job_description }}</em></button>{% else %}<p class="muted" data-i18n-en="No jobs yet." data-i18n-hk="暫時未有工作。">No jobs yet.</p>{% endfor %}</div></div>
+      </details>
+      <details class="panel" open>
+        <summary><span class="chevron"></span><span class="summary-text"><strong data-i18n-en="API Queue Control" data-i18n-hk="API 排程控制">API Queue Control</strong><small data-i18n-en="Shared queue, cache, and API key" data-i18n-hk="共用 queue、cache 同 API key">Shared queue, cache, and API key</small></span></summary>
+        <div class="panel-body">
+          <div class="toolbar vertical-toolbar">
+            <button id="estimateBtn" type="button" class="primary" data-i18n-en="Build API Call Plan" data-i18n-hk="建立 API Call 計劃">Build API Call Plan</button>
+            <button id="runBtn" type="button" class="success" data-i18n-en="Run Current Tool" data-i18n-hk="執行目前工具">Run Current Tool</button>
+            <button id="cancelAllBtn" type="button" class="danger" data-i18n-en="Cancel All Queued/Waiting" data-i18n-hk="取消全部排隊 / 等待中">Cancel All Queued/Waiting</button>
+          </div>
+          <div class="cache-controls">
+            <label class="checkbox"><input type="checkbox" id="useRawCacheStock" name="use_raw_cache" form="stockForm" checked><input type="checkbox" id="useRawCacheOption" name="use_raw_cache" form="optionForm" checked class="hidden"> <span data-i18n-en="Use raw API cache" data-i18n-hk="使用原始 API 快取">Use raw API cache</span></label>
+            <label class="checkbox"><input type="checkbox" id="forceRefreshStock" name="force_refresh_cache" form="stockForm"><input type="checkbox" id="forceRefreshOption" name="force_refresh_cache" form="optionForm" class="hidden"> <span data-i18n-en="Force refresh / ignore cache" data-i18n-hk="強制刷新 / 忽略快取">Force refresh / ignore cache</span></label>
+          </div>
+          <div id="estimateBox" class="estimate-box" data-i18n-en="Build the API call plan before running." data-i18n-hk="執行前可先建立 API call 計劃。">Build the API call plan before running.</div>
+          <h3 data-i18n-en="Planned API Calls" data-i18n-hk="預計 API Calls">Planned API Calls</h3>
+          <div id="plannedCallsBox" class="planned-calls side-box"><p class="muted" data-i18n-en="No planned calls yet." data-i18n-hk="暫時未有預計 API call。">No planned calls yet.</p></div>
+          <h3 data-i18n-en="Actual API Queue" data-i18n-hk="實際 API Queue">Actual API Queue</h3>
+          <div id="queueBox" class="status-box side-box"><p data-i18n-en="Loading queue status..." data-i18n-hk="載入 queue 狀態中...">Loading queue status...</p></div>
+        </div>
+      </details>
+    </aside>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

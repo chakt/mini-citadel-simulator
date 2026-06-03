@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Data Visuals</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="page grapher-page">
+  <header class="topbar">
+    <div class="brand-block">
+      <h1>Data Visualization</h1>
+      <p>Catalog saved stock/option bars, load selected instruments into memory, configure panels, then render.</p>
+    </div>
+    <div class="top-actions grapher-top-actions">
+      <a id="openChartTopBtn" class="action-link disabled-link" href="#" target="_blank" aria-disabled="true">Open Chart in New Tab ↗</a>
+      <button id="grapherThemeToggleBtn" type="button" class="secondary topbar-button">Night Mode</button>
+    </div>
+  </header>
+
+  <div class="grapher-layout">
+    <main class="grapher-main">
+      <section class="panel grapher-chart-panel">
+        <div class="panel-body">
+          <div id="grapherChartStatus" class="muted">Load data and click Render Chart.</div>
+          <iframe id="grapherChartFrame" class="grapher-chart-frame" title="Grapher chart"></iframe>
+        </div>
+      </section>
+    </main>
+
+    <aside class="grapher-controls">
+      <details class="panel" open>
+        <summary>
+          <span class="chevron"></span>
+          <span class="summary-text">
+            <strong>1. Load Data</strong>
+            <small>Select instruments from metadata catalog. CSV is loaded only after Load Selected Data.</small>
+          </span>
+        </summary>
+        <div class="panel-body">
+          <div class="form-row">
+            <label>Search</label>
+            <input id="filterSearch" placeholder="E.g. ticker / option / strike / expiry">
+          </div>
+          <div class="three-col">
+            <div class="form-row">
+              <label>Type</label>
+              <select id="filterType">
+                <option value="">All</option>
+                <option value="stock">Stock</option>
+                <option value="option">Option</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Underlying</label>
+              <select id="filterUnderlying"><option value="">All</option></select>
+            </div>
+            <div class="form-row">
+              <label>Timespan</label>
+              <select id="filterTimespan"><option value="">All</option></select>
+            </div>
+          </div>
+          <div class="button-row split-button-row">
+            <div class="button-row-left">
+              <button type="button" id="selectAllVisibleBtn" class="primary">Select Visible</button>
+              <button type="button" id="clearSelectionBtn" class="danger">Clear</button>
+            </div>
+            <div class="button-row-right">
+              <button type="button" id="refreshCatalogBtn" class="primary">Refresh Catalog</button>
+            </div>
+          </div>
+
+          <div id="catalogSummary" class="hint-box">Catalog loading...</div>
+          <div class="grapher-instrument-list" id="instrumentList"></div>
+
+          <button type="button" id="loadSelectedBtn" class="primary full-width">Load Selected Data</button>
+          <div id="loadedSummary" class="hint-box">No data loaded.</div>
+        </div>
+      </details>
+
+      <details class="panel" open>
+        <summary>
+          <span class="chevron"></span>
+          <span class="summary-text">
+            <strong>2. Configure Chart</strong>
+            <small>Set time axis, panels, and price field.</small>
+          </span>
+        </summary>
+        <div class="panel-body">
+          <div class="two-col">
+            <div class="form-row">
+              <label>Start datetime ET</label>
+              <input id="chartStart" type="datetime-local">
+            </div>
+            <div class="form-row">
+              <label>End datetime ET</label>
+              <input id="chartEnd" type="datetime-local">
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="form-row">
+              <label>Price field</label>
+              <select id="priceField">
+                <option value="close">close</option>
+                <option value="open">open</option>
+                <option value="high">high</option>
+                <option value="low">low</option>
+                <option value="vwap">vwap</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Market hours</label>
+              <select id="marketHours">
+                <option value="all">include extended</option>
+                <option value="regular">regular only</option>
+              </select>
+            </div>
+          </div>
+          <div class="grapher-panel-checks">
+            <label class="checkbox"><input type="checkbox" id="showStockPrice" checked> <span>Stock Price Area</span></label>
+            <label class="checkbox"><input type="checkbox" id="showStockVolume" checked> <span>Stock Volume Overlay</span></label>
+            <label class="checkbox"><input type="checkbox" id="showOptionPrice" checked> <span>Option Price Area</span></label>
+            <label class="checkbox"><input type="checkbox" id="showOptionVolume" checked> <span>Option Volume Overlay</span></label>
+          </div>
+          <div class="hint-box">
+            Volume is overlaid inside the related Stock / Option area using a separate y-axis.
+            If multiple stocks or multiple option contracts are loaded, the related volume overlay is hidden automatically to keep the chart readable.
+          </div>
+          <button type="button" id="renderChartBtn" class="success full-width">Render Chart</button>
+        </div>
+      </details>
+    </aside>
+  </div>
+</div>
+<script>
+window.__INITIAL_CATALOG__ = {{ catalog|tojson }};
+</script>
+<script src="{{ url_for('static', filename='grapher.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Secrets
+.env
+*.env
+
+# Generated data / outputs
+data/
+results/
+cache/
+output/
+downloads/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# IDE
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
