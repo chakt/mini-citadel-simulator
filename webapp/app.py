@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -14,22 +15,13 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
-from finance_data_extract.charting.catalog import catalog_records, summarize_catalog
-from finance_data_extract.charting.store import load_selected_records, loaded_summary
-from finance_data_extract.charting.plotly_charts import build_grapher_html
-
-from finance_data_extract.data_store.integration import (
-    persist_stock_price_bars,
-    persist_option_contracts,
-    persist_option_price_bars,
-)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = PROJECT_ROOT / "src"
-load_dotenv(PROJECT_ROOT / ".env")
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
 
-import sys
-sys.path.insert(0, str(SRC_ROOT))
+load_dotenv(PROJECT_ROOT / ".env")
 
 from finance_data_extract.api_queue import ApiQueueManager, RateLimiter
 from finance_data_extract.raw_api_cache import RawApiCache
@@ -52,13 +44,22 @@ from finance_data_extract.stock_price import (
 from finance_data_extract.charting.catalog import catalog_records, summarize_catalog
 from finance_data_extract.charting.store import load_selected_records, loaded_summary
 from finance_data_extract.charting.plotly_charts import build_grapher_html
+from finance_data_extract.data_store.integration import (
+    persist_stock_price_bars,
+    persist_option_contracts,
+    persist_option_price_bars,
+)
+
 
 app = Flask(__name__)
 app.json.sort_keys = False
+
 RESULTS_DIR = PROJECT_ROOT / "results"
 RESULTS_DIR.mkdir(exist_ok=True)
+
 CHARTS_DIR = RESULTS_DIR / "charts"
 CHARTS_DIR.mkdir(exist_ok=True)
+
 RAW_CACHE_DIR = PROJECT_ROOT / "data" / "raw_cache"
 RAW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -119,6 +120,24 @@ def write_files(job_id: int, spec: dict[str, Any], df: pd.DataFrame, prefix: str
     return str(csv_path), str(spec_path)
 
 
+def safe_normalized_write(label: str, writer_func, *args, **kwargs) -> dict[str, Any]:
+    """Run normalized data-store persistence without breaking legacy job output."""
+
+    try:
+        meta = writer_func(*args, **kwargs) or {}
+        return {
+            "normalized_write_status": "completed",
+            "normalized_write_label": label,
+            **meta,
+        }
+    except Exception as exc:
+        return {
+            "normalized_write_status": "failed",
+            "normalized_write_label": label,
+            "normalized_write_error": str(exc),
+        }
+
+
 def stock_spec_from_form(form) -> StockScreenSpec:
     mode = form.get("data_mode", "daily-universe")
     conditions = []
@@ -130,6 +149,7 @@ def stock_spec_from_form(form) -> StockScreenSpec:
     except Exception:
         conditions = [StockCondition()]
         logic = "AND"
+
     if mode == "ticker-range":
         start = f"{form.get('range_start_date')}T{form.get('range_start_time') or '09:30'}:00"
         end = f"{form.get('range_end_date')}T{form.get('range_end_time') or '16:00'}:00"
@@ -151,6 +171,7 @@ def stock_spec_from_form(form) -> StockScreenSpec:
             adjusted,
             limit,
         )
+
     if form.get("daily_range_mode"):
         start = form.get("daily_start_date") or today_et()
         end = form.get("daily_end_date") or start
@@ -158,6 +179,7 @@ def stock_spec_from_form(form) -> StockScreenSpec:
     else:
         start = end = form.get("daily_date") or today_et()
         method = "endpoint"
+
     return StockScreenSpec(mode, start, end, method, None, 1, "day", conditions, logic)
 
 
@@ -172,13 +194,21 @@ def stock_description(spec: StockScreenSpec) -> str:
 
 def option_description(spec) -> str:
     exp = spec.expiration_mode
-    if exp == "exact": exp_text = f"expiry {spec.expiration_date}"
-    elif exp == "range": exp_text = f"expiry {spec.expiration_from or '*'}->{spec.expiration_to or '*'}"
-    else: exp_text = "any expiry"
+    if exp == "exact":
+        exp_text = f"expiry {spec.expiration_date}"
+    elif exp == "range":
+        exp_text = f"expiry {spec.expiration_from or '*'}->{spec.expiration_to or '*'}"
+    else:
+        exp_text = "any expiry"
+
     strike = spec.strike_mode
-    if strike == "exact": strike_text = f"strike {spec.strike_price}"
-    elif strike == "range": strike_text = f"strike {spec.strike_from or '*'}->{spec.strike_to or '*'}"
-    else: strike_text = "any strike"
+    if strike == "exact":
+        strike_text = f"strike {spec.strike_price}"
+    elif strike == "range":
+        strike_text = f"strike {spec.strike_from or '*'}->{spec.strike_to or '*'}"
+    else:
+        strike_text = "any strike"
+
     return f"Option contracts for {spec.underlying_ticker}; {spec.contract_type}; expired={spec.expired}; {exp_text}; {strike_text}"
 
 
@@ -192,8 +222,6 @@ def index():
     with _lock:
         jobs = sorted(_jobs.values(), key=lambda j: j.job_id, reverse=True)
     return render_template("index.html", jobs=jobs, latest_job=jobs[0] if jobs else None, today=today_et())
-
-
 
 
 def stock_price_spec_from_stock_spec(spec: StockScreenSpec) -> StockPriceDownloadSpec:
@@ -233,6 +261,7 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
             status = "completed"
             error = None
             bars: list[dict[str, Any]] = []
+
             try:
                 bars = client.get_stock_aggregate_bars(
                     ticker,
@@ -269,12 +298,20 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
 
         summary_df = pd.DataFrame(summary_rows)
         bars_df = pd.DataFrame(all_bar_rows, columns=stock_price_output_columns())
+
         csv_path, spec_path = write_files(job_id, stock_price_spec_json(price_spec), summary_df, "stock_price_summary")
+
         bars_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         bars_csv_path = RESULTS_DIR / f"job_{job_id}_stock_price_bars_full_{bars_stamp}.csv"
         bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
 
-        normalized_meta = persist_stock_price_bars(bars_df, price_spec, data_root=PROJECT_ROOT / "data")
+        normalized_meta = safe_normalized_write(
+            "stock_price_bars",
+            persist_stock_price_bars,
+            bars_df,
+            price_spec,
+            data_root=PROJECT_ROOT / "data",
+        )
 
         with _lock:
             job = _jobs[job_id]
@@ -338,6 +375,7 @@ def run_stock_job(job_id: int, spec: StockScreenSpec) -> None:
     with _lock:
         _jobs[job_id].status = "running"
         _jobs[job_id].started_at = time.time()
+
     try:
         df = stock_screener.screen(spec)
         csv_path, spec_path = write_files(job_id, asdict(spec), df, "stock")
@@ -389,11 +427,19 @@ def run_option_job(job_id: int, spec) -> None:
     with _lock:
         _jobs[job_id].status = "running"
         _jobs[job_id].started_at = time.time()
+
     try:
         df, meta = option_extractor.discover_contracts(spec)
         csv_path, spec_path = write_files(job_id, option_extractor.spec_json(spec), df, "option_contracts")
 
-        normalized_meta = persist_option_contracts(df, spec, data_root=PROJECT_ROOT / "data")
+        normalized_meta = safe_normalized_write(
+            "option_contracts",
+            persist_option_contracts,
+            df,
+            spec,
+            data_root=PROJECT_ROOT / "data",
+        )
+
         with _lock:
             job = _jobs[job_id]
             job.status = "completed"
@@ -445,6 +491,7 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
     with _lock:
         _jobs[job_id].status = "running"
         _jobs[job_id].started_at = time.time()
+
     try:
         all_bar_rows: list[dict[str, Any]] = []
         summary_rows: list[dict[str, Any]] = []
@@ -457,6 +504,7 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
             status = "completed"
             error = None
             bars: list[dict[str, Any]] = []
+
             row_spec = OptionPriceDownloadSpec(
                 source_job_id=0,
                 from_date=str(contract.get("price_from") or spec.from_date),
@@ -469,6 +517,7 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
                 max_contracts=1,
                 selected_option_tickers=[option_ticker],
             )
+
             endpoint = f"/v2/aggs/ticker/{option_ticker}/range/{row_spec.multiplier}/{row_spec.timespan}/{row_spec.from_date}/{row_spec.to_date}"
             params = {"adjusted": str(row_spec.adjusted).lower(), "sort": row_spec.sort, "limit": row_spec.limit}
             cache_info = client.cache_status(endpoint, params)
@@ -517,11 +566,16 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         bars_csv_path = RESULTS_DIR / f"job_{job_id}_option_price_bars_full_{stamp}.csv"
         bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
-        csv_path, spec_path = write_files(job_id, option_price_spec_json(spec), summary_df, "option_price_summary")
-
-        normalized_meta = persist_option_price_bars(bars_df, data_root=PROJECT_ROOT / "data")
 
         csv_path, spec_path = write_files(job_id, option_price_spec_json(spec), summary_df, "option_price_summary")
+
+        normalized_meta = safe_normalized_write(
+            "option_price_bars",
+            persist_option_price_bars,
+            bars_df,
+            data_root=PROJECT_ROOT / "data",
+        )
+
         with _lock:
             job = _jobs[job_id]
             job.status = "completed"
@@ -554,7 +608,6 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
             job.cache_stats = raw_cache.snapshot()
 
 
-
 @app.route("/jobs/<int:job_id>/download_price_bars")
 def download_price_bars(job_id: int):
     with _lock:
@@ -566,27 +619,68 @@ def download_price_bars(job_id: int):
 
 @app.route("/jobs/<int:job_id>/chart/<path:symbol>")
 def price_chart(job_id: int, symbol: str):
-    """
-    Backward-compatible quick chart route.
+    """Render a direct quick chart for a result-table chart link.
 
-    Instead of rendering a separate quick chart, redirect to Grapher with
-    a prefilled instrument and autorender=1. This keeps old result-table
-    links working while reusing the Grapher catalog/load/render pipeline.
+    The old route redirected into Grapher with query params. That can be fragile
+    if the Grapher page does not auto-load/render those params. This route now
+    finds the matching bars_full CSV record for the job and writes a direct
+    Plotly HTML chart.
     """
+
     with _lock:
         job = _jobs.get(job_id)
+
     if not job or not job.price_bars_csv_path:
         return "Not found", 404
 
     instrument_type = "stock" if job.job_type == "stock_price_download" else "option"
-    instrument_id = f"{instrument_type}:{symbol}"
-    return redirect(url_for(
-        "grapher_page",
-        source_job_id=job_id,
-        instrument_id=instrument_id,
-        autorender="1",
-    ))
+    expected_instrument_id = f"{instrument_type}:{symbol}"
 
+    records = catalog_records(RESULTS_DIR, force_refresh=True)
+    job_prefix = f"job_{job_id}_"
+
+    selected = [
+        r for r in records
+        if str(r.get("file_name") or "").startswith(job_prefix)
+        and str(r.get("instrument_id") or "").upper() == expected_instrument_id.upper()
+    ]
+
+    if not selected:
+        # Fallback: same job, same symbol field.
+        selected = [
+            r for r in records
+            if str(r.get("file_name") or "").startswith(job_prefix)
+            and (
+                str(r.get("ticker") or "").upper() == symbol.upper()
+                or str(r.get("option_ticker") or "").upper() == symbol.upper()
+            )
+        ]
+
+    if not selected:
+        return redirect(url_for(
+            "grapher_page",
+            source_job_id=job_id,
+            instrument_id=expected_instrument_id,
+            autorender="1",
+            refresh="1",
+        ))
+
+    df = load_selected_records(RESULTS_DIR, selected[:1])
+    if df.empty:
+        return "No chartable bars found for this job/instrument.", 404
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_symbol = "".join(ch if ch.isalnum() or ch in {"_", "-", "."} else "_" for ch in symbol)
+    output_html = CHARTS_DIR / f"quick_chart_job_{job_id}_{safe_symbol}_{stamp}.html"
+
+    config = {
+        "chart_type": "candlestick",
+        "market_hours": "all",
+        "theme": "light",
+        "title": f"Job {job_id} - {symbol}",
+    }
+    build_grapher_html(df, output_html, config)
+    return redirect(url_for("grapher_session_chart", filename=output_html.name))
 
 
 def option_price_spec_from_condition(condition: dict[str, Any]) -> OptionPriceDownloadSpec:
@@ -640,10 +734,11 @@ def contracts_df_from_conditions(conditions: list[dict[str, Any]]) -> pd.DataFra
 def build_plan_from_option_conditions(conditions: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], pd.DataFrame, OptionPriceDownloadSpec]:
     if not conditions:
         raise ValueError("No option download conditions added.")
+
     source_df = contracts_df_from_conditions(conditions)
     if source_df.empty:
         raise ValueError("No option tickers found in option download conditions.")
-    # v1 uses one shared price setting per condition; if multiple conditions exist, plan rows preserve each condition's settings.
+
     plan: list[dict[str, Any]] = []
     cache_hits = 0
     for condition in conditions:
@@ -665,7 +760,7 @@ def build_plan_from_option_conditions(conditions: list[dict[str, Any]]) -> tuple
                 "cache_path": cache.get("cache_path"),
                 "cache_source": cache.get("source"),
             })
-    # Use first condition's price settings for dataclass spec; actual run supports per-condition settings via condition payload.
+
     spec = option_price_spec_from_condition(conditions[0])
     estimate = {
         "base_calls": len(plan) - cache_hits,
@@ -734,8 +829,6 @@ def option_conditions_run():
         return jsonify({"error": str(exc)}), 400
 
 
-
-
 def grapher_catalog(force_refresh: bool = False) -> dict[str, Any]:
     records = catalog_records(RESULTS_DIR, force_refresh=force_refresh)
     return {"records": records, "summary": summarize_catalog(records)}
@@ -748,7 +841,8 @@ def grapher_find_records(record_ids: list[str]) -> list[dict[str, Any]]:
 
 @app.route("/grapher")
 def grapher_page():
-    data = grapher_catalog(force_refresh=False)
+    force = str(request.args.get("refresh", "")).lower() in {"1", "true", "yes"} or str(request.args.get("autorender", "")).lower() in {"1", "true", "yes"}
+    data = grapher_catalog(force_refresh=force)
     return render_template("grapher.html", catalog=data)
 
 
@@ -843,15 +937,19 @@ def api_job(job_id: int):
 
 @app.route("/jobs/<int:job_id>/download")
 def download_result(job_id: int):
-    with _lock: job = _jobs.get(job_id)
-    if not job or not job.result_csv_path: return "Not found", 404
+    with _lock:
+        job = _jobs.get(job_id)
+    if not job or not job.result_csv_path:
+        return "Not found", 404
     return send_file(job.result_csv_path, as_attachment=True)
 
 
 @app.route("/jobs/<int:job_id>/spec")
 def download_spec(job_id: int):
-    with _lock: job = _jobs.get(job_id)
-    if not job or not job.spec_json_path: return "Not found", 404
+    with _lock:
+        job = _jobs.get(job_id)
+    if not job or not job.spec_json_path:
+        return "Not found", 404
     return send_file(job.spec_json_path, as_attachment=True)
 
 
