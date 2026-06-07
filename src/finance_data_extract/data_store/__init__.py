@@ -27,7 +27,7 @@ from .writers import (
     write_normalized_bar_files,
     write_normalized_contract_file,
 )
-from .registry import update_dataset_registry
+from .registry import update_dataset_registry, compact_dataset_registry
 from .loaders import load_bars
 
 __all__ = [
@@ -50,5 +50,6 @@ __all__ = [
     "write_normalized_bar_files",
     "write_normalized_contract_file",
     "update_dataset_registry",
+    "compact_dataset_registry",
     "load_bars",
 ]

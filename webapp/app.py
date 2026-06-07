@@ -49,10 +49,24 @@ from finance_data_extract.data_store.integration import (
     persist_option_contracts,
     persist_option_price_bars,
 )
+from finance_data_extract.data_store.schemas import BarRequest, ContractRequest
+from finance_data_extract.data_store.overlap import (
+    detect_bar_overlap,
+    detect_contract_overlap,
+    build_overlap_message,
+)
 
 
 app = Flask(__name__)
 app.json.sort_keys = False
+
+
+def env_flag(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
 
 RESULTS_DIR = PROJECT_ROOT / "results"
 RESULTS_DIR.mkdir(exist_ok=True)
@@ -60,12 +74,23 @@ RESULTS_DIR.mkdir(exist_ok=True)
 CHARTS_DIR = RESULTS_DIR / "charts"
 CHARTS_DIR.mkdir(exist_ok=True)
 
-RAW_CACHE_DIR = PROJECT_ROOT / "data" / "raw_cache"
+DATA_ROOT = PROJECT_ROOT / "data"
+RAW_CACHE_DIR = DATA_ROOT / "raw_cache"
 RAW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Storage policy flags.
+#
+# Defaults preserve the existing app behavior:
+# - legacy results CSVs remain available for UI/download/Grapher
+# - normalized data is written as the future Strategy/Portfolio source
+# - raw API cache remains enabled to avoid burning Massive API calls
+WRITE_LEGACY_RESULTS_BARS = env_flag("FINANCEDEX_WRITE_LEGACY_RESULTS_BARS", True)
+WRITE_NORMALIZED_DATA = env_flag("FINANCEDEX_WRITE_NORMALIZED_DATA", True)
+WRITE_RAW_CACHE = env_flag("FINANCEDEX_WRITE_RAW_CACHE", True)
 
 rate_limiter = RateLimiter(max_calls=int(os.getenv("MASSIVE_MAX_CALLS_PER_MINUTE", "5")), period_seconds=60)
 api_queue = ApiQueueManager(rate_limiter)
-raw_cache = RawApiCache(RAW_CACHE_DIR, provider="massive", enabled=True)
+raw_cache = RawApiCache(RAW_CACHE_DIR, provider="massive", enabled=WRITE_RAW_CACHE)
 client = MassiveClient(queue_manager=api_queue, raw_cache=raw_cache)
 stock_screener = SimpleStockScreener(client)
 option_extractor = FlexibleOptionChainExtractor(client)
@@ -122,6 +147,13 @@ def write_files(job_id: int, spec: dict[str, Any], df: pd.DataFrame, prefix: str
 
 def safe_normalized_write(label: str, writer_func, *args, **kwargs) -> dict[str, Any]:
     """Run normalized data-store persistence without breaking legacy job output."""
+
+    if not WRITE_NORMALIZED_DATA:
+        return {
+            "normalized_write_status": "skipped",
+            "normalized_write_label": label,
+            "normalized_write_reason": "FINANCEDEX_WRITE_NORMALIZED_DATA is disabled",
+        }
 
     try:
         meta = writer_func(*args, **kwargs) or {}
@@ -301,16 +333,18 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
 
         csv_path, spec_path = write_files(job_id, stock_price_spec_json(price_spec), summary_df, "stock_price_summary")
 
-        bars_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        bars_csv_path = RESULTS_DIR / f"job_{job_id}_stock_price_bars_full_{bars_stamp}.csv"
-        bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
+        bars_csv_path = None
+        if WRITE_LEGACY_RESULTS_BARS:
+            bars_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            bars_csv_path = RESULTS_DIR / f"job_{job_id}_stock_price_bars_full_{bars_stamp}.csv"
+            bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
 
         normalized_meta = safe_normalized_write(
             "stock_price_bars",
             persist_stock_price_bars,
             bars_df,
             price_spec,
-            data_root=PROJECT_ROOT / "data",
+            data_root=DATA_ROOT,
         )
 
         with _lock:
@@ -322,7 +356,7 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
             job.result_preview = safe_preview(summary_df)
             job.result_csv_path = csv_path
             job.spec_json_path = spec_path
-            job.price_bars_csv_path = str(bars_csv_path)
+            job.price_bars_csv_path = str(bars_csv_path) if bars_csv_path else None if bars_csv_path else None
             job.cache_stats = raw_cache.snapshot()
             job.meta = {
                 "selected_tickers": len(price_spec.tickers),
@@ -330,7 +364,8 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
                 "tickers_with_no_data": int((summary_df["status"] == "no_data").sum()) if not summary_df.empty else 0,
                 "failed_tickers": int((summary_df["status"] == "failed").sum()) if not summary_df.empty else 0,
                 "total_bars": len(bars_df),
-                "price_bars_csv_path": str(bars_csv_path),
+                "price_bars_csv_path": str(bars_csv_path) if bars_csv_path else None,
+                "legacy_results_bars_written": bool(bars_csv_path),
                 "summary_csv_path": csv_path,
                 "spec_json_path": spec_path,
                 "data_reuse_note": "Full stock price bars CSV is intended for future Grapher import.",
@@ -437,7 +472,7 @@ def run_option_job(job_id: int, spec) -> None:
             persist_option_contracts,
             df,
             spec,
-            data_root=PROJECT_ROOT / "data",
+            data_root=DATA_ROOT,
         )
 
         with _lock:
@@ -563,9 +598,11 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
         summary_df = pd.DataFrame(summary_rows)
 
         # Save full bars CSV separately; main result CSV is contract-level summary.
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        bars_csv_path = RESULTS_DIR / f"job_{job_id}_option_price_bars_full_{stamp}.csv"
-        bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
+        bars_csv_path = None
+        if WRITE_LEGACY_RESULTS_BARS:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            bars_csv_path = RESULTS_DIR / f"job_{job_id}_option_price_bars_full_{stamp}.csv"
+            bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
 
         csv_path, spec_path = write_files(job_id, option_price_spec_json(spec), summary_df, "option_price_summary")
 
@@ -573,7 +610,7 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
             "option_price_bars",
             persist_option_price_bars,
             bars_df,
-            data_root=PROJECT_ROOT / "data",
+            data_root=DATA_ROOT,
         )
 
         with _lock:
@@ -593,7 +630,8 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
                 "contracts_with_bars": int((summary_df["bars_returned"] > 0).sum()) if not summary_df.empty else 0,
                 "contracts_with_no_data": int((summary_df["api_status"] == "no_data").sum()) if not summary_df.empty else 0,
                 "failed_calls": int((summary_df["api_status"] == "failed").sum()) if not summary_df.empty else 0,
-                "price_bars_csv_path": str(bars_csv_path),
+                "price_bars_csv_path": str(bars_csv_path) if bars_csv_path else None,
+                "legacy_results_bars_written": bool(bars_csv_path),
                 "summary_csv_path": csv_path,
                 "spec_json_path": spec_path,
                 "data_reuse_note": "Full bars CSV is intended for future Grapher import. Summary CSV is for job/result review.",
@@ -825,6 +863,105 @@ def option_conditions_run():
             _jobs[job_id] = job
         threading.Thread(target=run_option_price_job, args=(job_id, spec, source_df), daemon=True).start()
         return jsonify({"job_id": job_id, "status": "queued"})
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+
+@app.route("/api/data_store/policy")
+def api_data_store_policy():
+    return jsonify({
+        "data_root": str(DATA_ROOT),
+        "results_dir": str(RESULTS_DIR),
+        "raw_cache_dir": str(RAW_CACHE_DIR),
+        "write_legacy_results_bars": WRITE_LEGACY_RESULTS_BARS,
+        "write_normalized_data": WRITE_NORMALIZED_DATA,
+        "write_raw_cache": WRITE_RAW_CACHE,
+        "policy_note": (
+            "results/ is for UI/job outputs; data/raw_cache/ is for API response cache; "
+            "data/normalized/ is the reusable market-data source for future Strategy/Portfolio modules."
+        ),
+    })
+
+
+def _payload_dict() -> dict[str, Any]:
+    if request.is_json:
+        return request.get_json(silent=True) or {}
+    return dict(request.form.items())
+
+
+def _int_payload(payload: dict[str, Any], key: str, default: int = 1) -> int:
+    value = payload.get(key)
+    if value in {None, ""}:
+        return default
+    return int(value)
+
+
+@app.route("/api/data_store/overlap", methods=["POST"])
+def api_data_store_overlap():
+    """Check existing normalized-data overlap.
+
+    This is backend-only v1. The frontend can later call this before starting
+    an API job and show Proceed / Cancel.
+    """
+
+    try:
+        payload = _payload_dict()
+        request_type = str(
+            payload.get("request_type")
+            or payload.get("dataset_type")
+            or payload.get("type")
+            or ""
+        ).strip().lower()
+
+        if request_type in {"stock", "stock_bars", "stock_price_bars", "bars_stock"}:
+            bar_request = BarRequest(
+                asset_type="stock",
+                ticker=str(payload.get("ticker") or payload.get("symbol") or "").upper(),
+                start_date=str(payload.get("start_date") or payload.get("from_date") or payload.get("from") or ""),
+                end_date=str(payload.get("end_date") or payload.get("to_date") or payload.get("to") or payload.get("start_date") or ""),
+                timespan=str(payload.get("timespan") or payload.get("time_span") or "day"),
+                multiplier=_int_payload(payload, "multiplier", 1),
+            )
+            overlaps = detect_bar_overlap(bar_request, data_root=DATA_ROOT)
+
+        elif request_type in {"option", "option_bars", "option_price_bars", "bars_option"}:
+            bar_request = BarRequest(
+                asset_type="option",
+                underlying=str(payload.get("underlying") or payload.get("underlying_ticker") or "").upper(),
+                option_ticker=str(payload.get("option_ticker") or payload.get("ticker") or "").upper(),
+                start_date=str(payload.get("start_date") or payload.get("from_date") or payload.get("from") or ""),
+                end_date=str(payload.get("end_date") or payload.get("to_date") or payload.get("to") or payload.get("start_date") or ""),
+                timespan=str(payload.get("timespan") or payload.get("time_span") or "day"),
+                multiplier=_int_payload(payload, "multiplier", 1),
+            )
+            overlaps = detect_bar_overlap(bar_request, data_root=DATA_ROOT)
+
+        elif request_type in {"option_contracts", "contracts", "contract_discovery"}:
+            contract_request = ContractRequest(
+                underlying=str(payload.get("underlying") or payload.get("underlying_ticker") or "").upper(),
+                as_of=str(payload.get("as_of") or payload.get("date") or payload.get("start_date") or ""),
+            )
+            overlaps = detect_contract_overlap(contract_request, data_root=DATA_ROOT)
+
+        else:
+            return jsonify({
+                "error": "Unsupported request_type. Use stock_bars, option_bars, or option_contracts.",
+                "received_request_type": request_type,
+            }), 400
+
+        return jsonify({
+            "has_overlap": bool(overlaps),
+            "overlap_count": len(overlaps),
+            "overlaps": overlaps,
+            "message": build_overlap_message(overlaps),
+            "policy": {
+                "proceed_behavior": "Proceed should overwrite/refresh affected normalized files.",
+                "cancel_behavior": "Cancel should not call the API.",
+                "granularity": "V1 checks file-level date overlap only, not missing intraday intervals.",
+            },
+        })
+
     except Exception as exc:
         return jsonify({"error": str(exc)}), 400
 
