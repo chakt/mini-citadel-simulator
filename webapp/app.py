@@ -14,6 +14,15 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
+from finance_data_extract.charting.catalog import catalog_records, summarize_catalog
+from finance_data_extract.charting.store import load_selected_records, loaded_summary
+from finance_data_extract.charting.plotly_charts import build_grapher_html
+
+from finance_data_extract.data_store.integration import (
+    persist_stock_price_bars,
+    persist_option_contracts,
+    persist_option_price_bars,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = PROJECT_ROOT / "src"
@@ -265,6 +274,8 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
         bars_csv_path = RESULTS_DIR / f"job_{job_id}_stock_price_bars_full_{bars_stamp}.csv"
         bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
 
+        normalized_meta = persist_stock_price_bars(bars_df, price_spec, data_root=PROJECT_ROOT / "data")
+
         with _lock:
             job = _jobs[job_id]
             job.status = "completed"
@@ -286,6 +297,7 @@ def run_stock_price_download_job(job_id: int, spec: StockScreenSpec) -> None:
                 "summary_csv_path": csv_path,
                 "spec_json_path": spec_path,
                 "data_reuse_note": "Full stock price bars CSV is intended for future Grapher import.",
+                **normalized_meta,
             }
     except Exception as exc:
         with _lock:
@@ -380,6 +392,8 @@ def run_option_job(job_id: int, spec) -> None:
     try:
         df, meta = option_extractor.discover_contracts(spec)
         csv_path, spec_path = write_files(job_id, option_extractor.spec_json(spec), df, "option_contracts")
+
+        normalized_meta = persist_option_contracts(df, spec, data_root=PROJECT_ROOT / "data")
         with _lock:
             job = _jobs[job_id]
             job.status = "completed"
@@ -395,6 +409,7 @@ def run_option_job(job_id: int, spec) -> None:
                 "result_csv_path": csv_path,
                 "spec_json_path": spec_path,
                 "data_reuse_note": "Use this contract-list CSV as an input universe for future option price extraction or Grapher workflows.",
+                **normalized_meta,
             }
     except Exception as exc:
         with _lock:
@@ -502,6 +517,9 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         bars_csv_path = RESULTS_DIR / f"job_{job_id}_option_price_bars_full_{stamp}.csv"
         bars_df.to_csv(bars_csv_path, index=False, encoding="utf-8-sig")
+        csv_path, spec_path = write_files(job_id, option_price_spec_json(spec), summary_df, "option_price_summary")
+
+        normalized_meta = persist_option_price_bars(bars_df, data_root=PROJECT_ROOT / "data")
 
         csv_path, spec_path = write_files(job_id, option_price_spec_json(spec), summary_df, "option_price_summary")
         with _lock:
@@ -525,6 +543,7 @@ def run_option_price_job(job_id: int, spec: OptionPriceDownloadSpec, source_df: 
                 "summary_csv_path": csv_path,
                 "spec_json_path": spec_path,
                 "data_reuse_note": "Full bars CSV is intended for future Grapher import. Summary CSV is for job/result review.",
+                **normalized_meta,
             }
     except Exception as exc:
         with _lock:
