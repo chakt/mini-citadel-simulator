@@ -16,6 +16,8 @@ import pandas as pd
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 
+from finance_data_extract.agent_api import register_agent_api
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
@@ -94,6 +96,9 @@ raw_cache = RawApiCache(RAW_CACHE_DIR, provider="massive", enabled=WRITE_RAW_CAC
 client = MassiveClient(queue_manager=api_queue, raw_cache=raw_cache)
 stock_screener = SimpleStockScreener(client)
 option_extractor = FlexibleOptionChainExtractor(client)
+
+register_agent_api(app, {"RESULTS_DIR": RESULTS_DIR, "client": client, "raw_cache": raw_cache})
+
 
 _counter = itertools.count(1)
 _lock = threading.Lock()
